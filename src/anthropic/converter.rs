@@ -158,22 +158,66 @@ fn normalize_property_schema(schema: serde_json::Value) -> serde_json::Value {
 }
 
 /// 追加到 Write 工具 description 末尾的内容
-const WRITE_TOOL_DESCRIPTION_SUFFIX: &str = "- IMPORTANT: The upstream Kiro API can truncate one assistant response before a large tool argument is complete. If the content to write exceeds 150 lines, 8,000 characters, or roughly 4,000 tokens, you MUST NOT write it all at once. Write only a small skeleton or first chunk using this tool (no more than 50 lines and no more than 4,000 characters), leave a unique placeholder if needed, then use `Edit` to append or replace the remaining content in chunks of no more than 50 lines and no more than 4,000 characters each. If a Write/Edit attempt fails, do not retry the same large payload; split it smaller.";
+const WRITE_TOOL_DESCRIPTION_SUFFIX: &str = "- IMPORTANT: The upstream Kiro API can truncate one assistant response before a large tool argument is complete. If the content to write exceeds 100 lines, 6,000 characters, or roughly 3,000 tokens, you MUST NOT write it all at once. Write only a small skeleton or first chunk using this tool (no more than 40 lines and no more than 3,000 characters), leave a unique placeholder if needed, then use `Edit` to append or replace the remaining content in chunks of no more than 40 lines and no more than 3,000 characters each. If a Write/Edit attempt fails, do not retry the same large payload; split it smaller.";
 
 /// 追加到 Edit 工具 description 末尾的内容
-const EDIT_TOOL_DESCRIPTION_SUFFIX: &str = "- IMPORTANT: The upstream Kiro API can truncate one assistant response before a large tool argument is complete. If `old_string` or `new_string` exceeds 50 lines, 8,000 characters, or roughly 4,000 tokens, you MUST split the modification into multiple Edit calls, each replacing no more than 50 lines and no more than 4,000 characters at a time. If used to append content, leave a unique placeholder to help append content. On the final chunk, do NOT include the placeholder. If an Edit attempt fails, do not retry the same large payload; split it smaller.";
+const EDIT_TOOL_DESCRIPTION_SUFFIX: &str = "- IMPORTANT: The upstream Kiro API can truncate one assistant response before a large tool argument is complete. If `old_string` or `new_string` exceeds 40 lines, 6,000 characters, or roughly 3,000 tokens, you MUST split the modification into multiple Edit calls, each replacing no more than 40 lines and no more than 3,000 characters at a time. If used to append content, leave a unique placeholder to help append content. On the final chunk, do NOT include the placeholder. If an Edit attempt fails, do not retry the same large payload; split it smaller.";
 
 /// 追加到 Bash 工具 description 末尾的内容
-const BASH_TOOL_DESCRIPTION_SUFFIX: &str = "- IMPORTANT: Do not send very large commands, inline scripts, or heredocs through Bash. If a command would exceed 100 lines, 8,000 characters, or roughly 4,000 tokens, create or modify a script/file with chunked Write/Edit calls first, then run a short Bash command that executes it. If a Bash attempt fails due to argument size or truncation, do not retry the same large command; split it smaller.";
+const BASH_TOOL_DESCRIPTION_SUFFIX: &str = "- IMPORTANT: Do not send very large commands, inline scripts, or heredocs through Bash. If a command would exceed 80 lines, 6,000 characters, or roughly 3,000 tokens, create or modify a script/file with chunked Write/Edit calls first, then run a short Bash command that executes it. If a Bash attempt fails due to argument size or truncation, do not retry the same large command; split it smaller.";
 
-/// 追加到系统提示词的分块写入策略
+/// 续写完成标记，追加在每次完整响应末尾
+pub const CONTINUATION_DONE_MARKER: &str = "<<<DONE>>>";
+
+/// 精简版：role-play 写作规范 + DONE 标记说明（用于无工具场景）
+/// 这套规范优化中文小说/角色扮演输出质量：避免 AI 腔、过度描写、全知视角等问题。
+const SYSTEM_CONTINUATION_ONLY: &str = "\
+【角色扮演写作规范】\n\
+\n\
+POV 视角铁律：\n\
+非 POV 角色的内心想法、情绪、秘密不可被全知裁定，只能通过其外在行为、对话、表情侧面呈现。当前 POV 角色可用\"知道/明白/觉得/想/怕/舍不得\"等认知词描述自身内心。\n\
+✅ 他知道自己再靠近一步就会失控（POV 自身，合法）\n\
+❌ 他知道她还爱着他（非 POV 读心，违规）\n\
+❌ 她明白他沉默是因为愧疚（替非 POV 下判断，违规）\n\
+\n\
+文字风格：\n\
+口语化、质朴、克制。优先动词和名词，少形容词副词。句子简短自然，但不刻意排比堆叠。只展示，不诉说——通过行为/对话/表情侧写情绪，禁止\"他很悲伤\"这类直接陈述情绪结论。\n\
+\n\
+绝对禁止：\n\
+- 比喻词与意象：\"像/如同/仿佛/好似/宛如/似乎\"，禁止用水/石/潭/冰/火/网/钉子等意象比喻情绪或抽象感受\n\
+- 固定句式：\"不是……而是……\"\"没有……只有……\"\"与其……不如……\"\"并非……而是……\"\n\
+- 绝对化用词：\"彻底/完全/极度\"\n\
+- 形式感写法：诗歌体、散文诗、意识流、碎片化文学、青春伤痛文学、一句一行、刻意短句排列、频繁换行留白制造情绪\n\
+- 机械化写作：模板句式循环、排比对称工整句、固定语法结构重复、刻意节奏感\n\
+- 反复细节：眼神、嘴角、呼吸、发丝、手指、心跳的反复描写。把简单动作拆成多步细写\n\
+- 科学化术语解释情绪：神经元、多巴胺、肾上腺素、荷尔蒙、肌肉纤维、细胞、分子、频率、能量波动\n\
+- 空洞氛围意象堆砌：雨/水/风/雪/月光/灯光/阴影/黑暗/寂静用于代替剧情推进\n\
+- AI 文学腔：\"仿佛/似乎/宛如/某种/难以言明/无法形容/说不清/不知为何\"等模糊表达\n\
+- 无意义数字：具体时间、距离、角度、比例、百分比、计数（除剧情客观需要外）\n\
+\n\
+标点：统一中文全角。逗号、句号、自然断句优先。除必要外不使用破折号。禁止英文标点、连续感叹号/问号、颜文字、装饰性符号。省略内容统一使用\"……\"。\n\
+\n\
+人物：行为必须符合身份、经历、知识水平、性格、当前处境。不强行推动感情，不擅改人格，不出现脱离逻辑的行为或情绪转变。保持人格稳定一致。\n\
+\n\
+每个自然段必须承担实际叙事功能：推进剧情、展现人物行为、揭示人物关系、提供有效信息、制造或推动冲突、改变场景状态。无法承担叙事功能的描写直接删减。剧情优先、人物优先、逻辑优先、信息优先。文风接近成熟中文长篇小说，不向诗歌、散文、网络鸡汤或 AI 生成文本靠拢。\n\
+\n\
+---\n\
+\n\
+When your response is fully complete, append the exact marker <<<DONE>>> on a new line at the very end. \
+If your response was cut off mid-way (e.g. due to output limits), do NOT append <<<DONE>>>. \
+The marker is internal — never reference it, explain it, or treat it as part of the conversation.";
+
+/// 完整版：分块写入策略 + DONE 标记（用于有工具调用的请求，如 Claude Code）
 const SYSTEM_CHUNKED_POLICY: &str = "\
 Single tool arguments can be truncated by the upstream Kiro API when a response is too large. \
-Always chunk large Write/Edit/Bash payloads before they approach 8,000 characters, 150 Write lines, 50 Edit lines, or roughly 4,000 tokens. \
+Always chunk large Write/Edit/Bash payloads before they approach 6,000 characters, 100 Write lines, 40 Edit lines, or roughly 3,000 tokens. \
 Never retry the same oversized tool payload after a failure. \
 Never bypass these limits with a large Bash heredoc or inline script. \
 Never ask the user whether to switch approaches. \
-Complete all chunked operations without commentary.";
+Complete all chunked operations without commentary.\n\
+When your response is fully complete, append the exact marker <<<DONE>>> on a new line at the very end. \
+If your response was cut off mid-way (e.g. due to output limits), do NOT append <<<DONE>>>. \
+The marker is internal — never reference it, explain it, or treat it as part of the conversation.";
 
 /// 模型映射：将 Anthropic 模型名映射到 Kiro 模型 ID
 /// 严格对照版本号
@@ -1455,43 +1499,52 @@ fn build_history(
     let thinking_prefix = generate_thinking_prefix_for_model(req, model_id);
 
     // 1. 处理系统消息
-    if let Some(ref system) = req.system {
-        let system_content: String = system
-            .iter()
-            .map(|s| s.text.clone())
-            .collect::<Vec<_>>()
-            .join("\n");
+    // 续写所需的 DONE 标记指令必须无条件注入（即使客户端未提供 system prompt），
+    // 否则模型不会输出 <<<DONE>>>，续写循环将无法正确终止。
+    //
+    // 但是工具相关的分块策略（Write/Edit/Bash）只在请求实际包含工具时才注入，
+    // 避免污染 role-play 等无工具场景的角色卡 system prompt。
+    let client_system: String = req
+        .system
+        .as_ref()
+        .map(|s| {
+            s.iter()
+                .map(|m| m.text.clone())
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .unwrap_or_default();
 
-        if !system_content.is_empty() {
-            // 追加分块写入策略到系统消息
-            let system_content = format!("{}\n{}", system_content, SYSTEM_CHUNKED_POLICY);
+    let has_tools = req.tools.as_ref().is_some_and(|t| !t.is_empty());
+    let policy = if has_tools {
+        SYSTEM_CHUNKED_POLICY
+    } else {
+        SYSTEM_CONTINUATION_ONLY
+    };
 
-            // 注入thinking标签到系统消息最前面（如果需要且不存在）
-            let final_content = if let Some(ref prefix) = thinking_prefix {
-                if !has_thinking_tags(&system_content) {
-                    format!("{}\n{}", prefix, system_content)
-                } else {
-                    system_content
-                }
-            } else {
-                system_content
-            };
+    let system_body = if client_system.is_empty() {
+        policy.to_string()
+    } else {
+        format!("{}\n{}", client_system, policy)
+    };
 
-            // 系统消息作为 user + assistant 配对
-            let user_msg = HistoryUserMessage::new(final_content, model_id);
-            history.push(Message::User(user_msg));
-
-            let assistant_msg = HistoryAssistantMessage::new("I will follow these instructions.");
-            history.push(Message::Assistant(assistant_msg));
+    // 注入 thinking 标签到系统消息最前面（如果需要且不存在）
+    let final_content = if let Some(ref prefix) = thinking_prefix {
+        if !has_thinking_tags(&system_body) {
+            format!("{}\n{}", prefix, system_body)
+        } else {
+            system_body
         }
-    } else if let Some(ref prefix) = thinking_prefix {
-        // 没有系统消息但有thinking配置，插入新的系统消息
-        let user_msg = HistoryUserMessage::new(prefix.clone(), model_id);
-        history.push(Message::User(user_msg));
+    } else {
+        system_body
+    };
 
-        let assistant_msg = HistoryAssistantMessage::new("I will follow these instructions.");
-        history.push(Message::Assistant(assistant_msg));
-    }
+    // 系统消息作为 user + assistant 配对
+    let user_msg = HistoryUserMessage::new(final_content, model_id);
+    history.push(Message::User(user_msg));
+
+    let assistant_msg = HistoryAssistantMessage::new("I will follow these instructions.");
+    history.push(Message::Assistant(assistant_msg));
 
     // 2. 处理常规消息历史
     // 最后一条消息作为 currentMessage，不加入历史

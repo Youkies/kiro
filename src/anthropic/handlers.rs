@@ -225,7 +225,7 @@ impl TraceSink for RequestTracer {
 
 /// 取追踪器里最后一跳的 outcome（用于把 provider 的失败分类提升到 record.error_type）。
 /// 返回 'static str（outcome 常量），无 attempt 时返回 None。
-pub(super) fn last_attempt_outcome(tracer: &RequestTracer) -> Option<&'static str> {
+pub(crate) fn last_attempt_outcome(tracer: &RequestTracer) -> Option<&'static str> {
     let last = tracer.attempts.lock().last()?.outcome.clone();
     Some(match last.as_str() {
         outcome::QUOTA_EXHAUSTED => outcome::QUOTA_EXHAUSTED,
@@ -331,7 +331,7 @@ fn validate_image_budget_or_response(
     }
 }
 
-pub(super) async fn convert_request_with_mode_blocking(
+pub(crate) async fn convert_request_with_mode_blocking(
     payload: MessagesRequest,
     tool_compatibility_mode: crate::model::config::ToolCompatibilityMode,
 ) -> Result<ConversionResult, ConversionError> {
@@ -419,7 +419,7 @@ fn provider_error_status_and_detail(err: &Error) -> (StatusCode, &'static str, S
 }
 
 /// 将 KiroProvider 错误映射为 HTTP 响应
-pub(super) fn map_provider_error(err: Error) -> Response {
+pub(crate) fn map_provider_error(err: Error) -> Response {
     let (status, error_type, message) = provider_error_status_and_detail(&err);
     (status, Json(ErrorResponse::new(error_type, message))).into_response()
 }
@@ -772,21 +772,18 @@ pub async fn post_messages(
     let tool_name_map = conversion_result.tool_name_map;
 
     if payload.stream {
-        // 流式响应
+        // 流式响应：走续写循环，自动处理上游单次输出 token 限制
         let tracer = std::sync::Arc::new(RequestTracer::new(
             &state,
             key_ctx.key_id,
             payload.model.clone(),
             true,
         ));
-        handle_stream_request(
+        super::continuation_loop::run_continuation_loop(
             provider,
-            &request_body,
-            &payload.model,
-            total_input_tokens,
-            thinking_enabled,
-            tool_name_map,
+            payload,
             hook,
+            state.tool_compatibility_mode,
             cache_plan,
             tracer,
         )
@@ -1669,21 +1666,18 @@ pub async fn post_messages_cc(
     let tool_name_map = conversion_result.tool_name_map;
 
     if payload.stream {
-        // 流式响应（缓冲模式）
+        // 流式响应：走续写循环
         let tracer = std::sync::Arc::new(RequestTracer::new(
             &state,
             key_ctx.key_id,
             payload.model.clone(),
             true,
         ));
-        handle_stream_request_buffered(
+        super::continuation_loop::run_continuation_loop(
             provider,
-            &request_body,
-            &payload.model,
-            thinking_enabled,
-            tool_name_map,
+            payload,
             hook,
-            total_input_tokens,
+            state.tool_compatibility_mode,
             cache_plan,
             tracer,
         )

@@ -372,7 +372,7 @@ async fn main() {
 /// 文件不存在时初始化配置/凭证文件
 ///
 /// - `config.json`：写入带随机 `apiKey` / `adminApiKey` 的最小默认配置，
-///   `host` 设为 `127.0.0.1`，避免首次启动时把 Admin/API 面暴露到公网。
+///   Docker 部署默认监听 `0.0.0.0`，以便平台反向代理转发到容器。
 /// - `credentials.json`：写入空数组 `[]`，便于后续通过 Admin UI 添加凭据。
 ///
 /// 任一步失败都仅打印警告，不中断启动；后续 `Config::load` / `CredentialsConfig::load`
@@ -390,7 +390,7 @@ fn ensure_config_files(config_path: &str, credentials_path: &str) {
         let api_key = format!("sk-kiro-rs-{}", random_token(32));
         let admin_api_key = format!("sk-admin-{}", random_token(32));
         let default = serde_json::json!({
-            "host": "127.0.0.1",
+            "host": "0.0.0.0",
             "port": 8990,
             "apiKey": api_key,
             "adminApiKey": admin_api_key,
